@@ -1793,6 +1793,9 @@ class TextLayoutDialog(FitDialog):
                 "name_font": self.font_combo.currentData() or ""}
 
 
+ICON_DROP_EXT = (".png", ".svg", ".jpg", ".jpeg", ".ico", ".webp", ".bmp")
+
+
 class ItemIconDialog(FitDialog):
     """Wybór ikony skrótu: systemowa, wbudowane foldery (kolorowalne) albo własny plik (kolorowalny)."""
 
@@ -1822,6 +1825,10 @@ class ItemIconDialog(FitDialog):
         self.gallery.setResizeMode(QListWidget.Adjust)
         self.gallery.setWordWrap(True)
         self.gallery.setMinimumHeight(250)
+        # drops go to the dialog itself, so the whole window is one drop target
+        self.gallery.setAcceptDrops(False)
+        self.gallery.viewport().setAcceptDrops(False)
+        self.setAcceptDrops(True)
         self.cells = {}
         for key, label in ([("system", default_label)] + BUILTIN_ICONS
                            + [("custom", ""), ("browse", "Custom file…")]):  # chosen file, "+"
@@ -1951,7 +1958,8 @@ class ItemIconDialog(FitDialog):
             sel = bool(cur) and QColor(hx).name() == cur
             b.setStyleSheet(f"QPushButton {{ background: {hx}; padding: 0; "
                             f"border: {'3px solid #ffffff' if sel else '1px solid #00000060'}; }}")
-        self.file_lbl.setText(os.path.basename(self.image) if resolve_icon(self.image) else "no file")
+        self.file_lbl.setText(os.path.basename(self.image) if resolve_icon(self.image)
+                              else "no file – or drag one into this window")
         pm = self._pixmap_for(self.sel)
         self.preview.setPixmap(pm.scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         self.hint.setText({
@@ -1975,6 +1983,9 @@ class ItemIconDialog(FitDialog):
         if not path:
             self.refresh()
             return
+        self.use_file(path)
+
+    def use_file(self, path):
         if load_tile_pixmap(path, 64) is None:
             QMessageBox.warning(self, "Icon", "Could not load this image.")
             self.refresh()
@@ -1982,6 +1993,43 @@ class ItemIconDialog(FitDialog):
         self.image = path
         self.sel = "custom"
         self.refresh()
+
+    # --- drag & drop
+    @staticmethod
+    def _dropped_icon(mime):
+        """First dragged local image file, or None."""
+        for u in mime.urls():
+            path = u.toLocalFile() if u.isLocalFile() else ""
+            if path.lower().endswith(ICON_DROP_EXT) and os.path.isfile(path):
+                return path
+        return None
+
+    def _mark_drop(self, on):
+        self.gallery.setStyleSheet("QListWidget { border: 2px dashed #8f9cff; }" if on else "")
+
+    def dragEnterEvent(self, e):
+        # CopyAction: the source file must never be moved away
+        if self._dropped_icon(e.mimeData()) and e.possibleActions() & Qt.CopyAction:
+            e.setDropAction(Qt.CopyAction)
+            e.accept()
+            self._mark_drop(True)
+
+    def dragMoveEvent(self, e):
+        e.setDropAction(Qt.CopyAction)
+        e.accept()
+
+    def dragLeaveEvent(self, e):
+        self._mark_drop(False)
+
+    def dropEvent(self, e):
+        self._mark_drop(False)
+        path = self._dropped_icon(e.mimeData())
+        if not path:
+            return
+        e.setDropAction(Qt.CopyAction)
+        e.accept()
+        # deferred, so a warning box doesn't block the program the file was dragged from
+        QTimer.singleShot(0, lambda: self.use_file(path))
 
     def set_tint(self, hx):
         self.tint = QColor(hx).name() if hx else ""
